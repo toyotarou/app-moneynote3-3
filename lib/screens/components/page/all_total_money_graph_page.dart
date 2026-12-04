@@ -28,6 +28,7 @@ class AllTotalMoneyGraphPage extends ConsumerStatefulWidget {
     required this.thisMonthSpendTimePlaceList,
     required this.allSpendTimePlaceList,
     required this.dataMap,
+    this.onZoomModeChanged,
   });
 
 //  final List<Map<String, int>>? data;
@@ -42,6 +43,9 @@ class AllTotalMoneyGraphPage extends ConsumerStatefulWidget {
   final List<SpendTimePlace> allSpendTimePlaceList;
   final Map<int, List<Map<String, int>>> dataMap;
 
+  /// 拡大モードの切り替えを親（タブの横スワイプを止めるため）に知らせる
+  final ValueChanged<bool>? onZoomModeChanged;
+
   @override
   ConsumerState<AllTotalMoneyGraphPage> createState() => _AllTotalMoneyGraphPageState();
 }
@@ -55,6 +59,9 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
   List<FlSpot> _flspots = <FlSpot>[];
   Map<String, int> _dateToX = <String, int>{};
 
+  /// [ALL] のときに月の区切り線を引く x（各月1日の位置）
+  Set<int> _monthStartX = <int>{};
+
   int graphMin = 0;
   int graphMax = 0;
 
@@ -62,6 +69,52 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
   double? _endY;
   String _startDate = '';
   String _endDate = '';
+
+  final TransformationController _transformationController = TransformationController();
+  bool _zoomMode = false;
+  double _currentScale = 1.0;
+
+  ///
+  @override
+  void initState() {
+    super.initState();
+    _transformationController.addListener(_onTransformChanged);
+  }
+
+  ///
+  @override
+  void dispose() {
+    _transformationController.dispose();
+    super.dispose();
+  }
+
+  ///
+  void _onTransformChanged() {
+    if (!_zoomMode) {
+      return;
+    }
+    final double scale = _transformationController.value.getMaxScaleOnAxis();
+    if (scale != _currentScale) {
+      setState(() {
+        _currentScale = scale;
+      });
+    }
+  }
+
+  ///
+  Widget _zoomableChart(Widget chart) {
+    if (!_zoomMode) {
+      return chart;
+    }
+
+    /// 3枚重ねのグラフ（目盛り・月の勢い線・本体）が同じコントローラを使うので、拡大・移動が揃う
+    return InteractiveViewer(
+      transformationController: _transformationController,
+      minScale: 1.0,
+      maxScale: 10.0,
+      child: AbsorbPointer(child: chart),
+    );
+  }
 
   ///
   @override
@@ -85,7 +138,7 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
               Container(width: context.screenSize.width),
               const SizedBox(height: 30),
               Divider(color: Colors.white.withOpacity(0.4), thickness: 5),
-              Expanded(child: LineChart(graphData2)),
+              Expanded(child: _zoomableChart(LineChart(graphData2))),
               SizedBox(
                 height: 60,
                 child: Column(
@@ -148,7 +201,7 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
               Container(width: context.screenSize.width),
               const SizedBox(height: 30),
               Divider(color: Colors.white.withOpacity(0.4), thickness: 5),
-              Expanded(child: LineChart(graphData3)),
+              Expanded(child: _zoomableChart(LineChart(graphData3))),
               const SizedBox(height: 60),
             ],
           ),
@@ -158,7 +211,7 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
               Container(width: context.screenSize.width),
               const SizedBox(height: 30),
               Divider(color: Colors.white.withOpacity(0.4), thickness: 5),
-              Expanded(child: LineChart(graphData)),
+              Expanded(child: _zoomableChart(LineChart(graphData))),
               const SizedBox(height: 60),
             ],
           ),
@@ -195,6 +248,49 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
                 ],
               ),
             ),
+
+          /// 拡大ボタン（[ALL] などのタブの下の空きスペース）
+          Positioned(
+            top: 0,
+            left: 0,
+            child: SizedBox(
+              height: 30,
+              child: Row(
+                children: <Widget>[
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    iconSize: 20,
+                    onPressed: () {
+                      setState(() {
+                        _zoomMode = !_zoomMode;
+                        if (!_zoomMode) {
+                          _transformationController.value = Matrix4.identity();
+                          _currentScale = 1.0;
+                        }
+                      });
+
+                      widget.onZoomModeChanged?.call(_zoomMode);
+                    },
+                    icon: Icon(Icons.expand, color: _zoomMode ? Colors.yellowAccent : Colors.white),
+                  ),
+                  // エキスパンドアイコンで非拡大に戻せるので、リセットボタンは不要（コメントアウト）
+                  // if (_zoomMode) ...<Widget>[
+                  //   IconButton(
+                  //     padding: EdgeInsets.zero,
+                  //     constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  //     iconSize: 20,
+                  //     onPressed: () => setState(() {
+                  //       _transformationController.value = Matrix4.identity();
+                  //       _currentScale = 1.0;
+                  //     }),
+                  //     icon: const Icon(Icons.lock_reset),
+                  //   ),
+                  // ],
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -254,6 +350,11 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
         }
       }
     });
+
+    _monthStartX = _dateToX.entries
+        .where((MapEntry<String, int> e) => e.key.split('-').length == 3 && e.key.split('-')[2] == '01')
+        .map((MapEntry<String, int> e) => e.value)
+        .toSet();
 
     final List<String> exLastDate = lastDate.split('-');
 
@@ -320,8 +421,12 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
         gridData: FlGridData(
           verticalInterval: 1,
           getDrawingVerticalLine: (double value) {
-            final int day =
-                (widget.year != null) ? DateTime(widget.year!).add(Duration(days: value.toInt() - 1)).day : 0;
+            // final int day =
+            //     (widget.year != null) ? DateTime(widget.year!).add(Duration(days: value.toInt() - 1)).day : 0;
+            // [ALL] のときも、各月1日の位置を day == 1 として月の区切り線を引く
+            final int day = (widget.year != null)
+                ? DateTime(widget.year!).add(Duration(days: value.toInt() - 1)).day
+                : (_monthStartX.contains(value.toInt()) ? 1 : 0);
 
             final DateTime today = DateTime.now();
             final DateTime newYear = DateTime(today.year);
@@ -354,7 +459,8 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
             spots: _flspots,
             color: (widget.year == null) ? Colors.greenAccent : Colors.yellowAccent,
             dotData: const FlDotData(show: false),
-            barWidth: 1,
+            // barWidth: 1,
+            barWidth: 1.0 / _currentScale,
           ),
         ],
 
@@ -537,7 +643,8 @@ class _AllTotalMoneyGraphPageState extends ConsumerState<AllTotalMoneyGraphPage>
           LineChartBarData(
             spots: <FlSpot>[_flspots[sI], _flspots[eI]],
             color: Colors.white.withOpacity(0.20),
-            barWidth: 10,
+            // barWidth: 10,
+            barWidth: 10.0 / _currentScale,
             dotData: const FlDotData(show: false),
             isStrokeCapRound: true,
             belowBarData: BarAreaData(),

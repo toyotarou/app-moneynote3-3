@@ -47,6 +47,16 @@ class _AllTotalMoneyGraphAlertState extends State<AllTotalMoneyGraphAlert> {
 
   double alertWidth = 0;
 
+  /// 拡大モード中はタブの横スワイプを止める（ピンチ・ドラッグがタブ切り替えに取られるため）
+  bool _zoomMode = false;
+
+  ///
+  void _onZoomModeChanged(bool zoomMode) {
+    if (mounted && zoomMode != _zoomMode) {
+      setState(() => _zoomMode = zoomMode);
+    }
+  }
+
   ///
   @override
   Widget build(BuildContext context) {
@@ -83,6 +93,8 @@ class _AllTotalMoneyGraphAlertState extends State<AllTotalMoneyGraphAlert> {
               isScrollable: true,
               tabAlignment: TabAlignment.start,
               indicatorColor: Colors.blueAccent,
+              // タブを押して切り替えたら、拡大モードの横スワイプ停止を解除する（切り替え先のグラフは拡大していないため）
+              onTap: (int index) => _onZoomModeChanged(false),
               tabs: _tabs.map((TabInfo tab) {
                 return Tab(
                   child: Text(
@@ -104,6 +116,7 @@ class _AllTotalMoneyGraphAlertState extends State<AllTotalMoneyGraphAlert> {
               Container(width: context.screenSize.width),
               Expanded(
                 child: TabBarView(
+                  physics: _zoomMode ? const NeverScrollableScrollPhysics() : null,
                   children: _tabs.map((TabInfo tab) => tab.widget).toList(),
                 ),
               ),
@@ -162,6 +175,7 @@ class _AllTotalMoneyGraphAlertState extends State<AllTotalMoneyGraphAlert> {
           monthlySpendMap: widget.monthlySpendMap,
           thisMonthSpendTimePlaceList: widget.thisMonthSpendTimePlaceList,
           allSpendTimePlaceList: widget.allSpendTimePlaceList,
+          onZoomModeChanged: _onZoomModeChanged,
         ),
         highlight: true));
 
@@ -183,6 +197,7 @@ class _AllTotalMoneyGraphAlertState extends State<AllTotalMoneyGraphAlert> {
               monthlySpendMap: widget.monthlySpendMap,
               thisMonthSpendTimePlaceList: widget.thisMonthSpendTimePlaceList,
               allSpendTimePlaceList: widget.allSpendTimePlaceList,
+              onZoomModeChanged: _onZoomModeChanged,
             ),
           ));
         }
