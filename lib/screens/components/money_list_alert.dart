@@ -43,6 +43,16 @@ class _MoneyListAlertState extends ConsumerState<MoneyListAlert> with Controller
 
   Map<String, String> _holidayMap = <String, String>{};
 
+  /// テーブルの横スクロール（下のスクラッチパッドからも動かす）
+  final ScrollController _horizontalScrollController = ScrollController();
+
+  /// テーブル本体とスクラッチパッドの位置を測るためのキー
+  final GlobalKey _tableKey = GlobalKey();
+  final GlobalKey _scratchPadKey = GlobalKey();
+
+  /// テーブルの下端がスクラッチパッドに迫ったら、スクラッチパッドを隠す
+  bool _hideScratchPad = false;
+
   ///
   @override
   void initState() {
@@ -53,7 +63,36 @@ class _MoneyListAlertState extends ConsumerState<MoneyListAlert> with Controller
 
   ///
   @override
+  void dispose() {
+    _horizontalScrollController.dispose();
+    super.dispose();
+  }
+
+  ///
+  void _checkScratchPadOverlap() {
+    final RenderBox? tableBox = _tableKey.currentContext?.findRenderObject() as RenderBox?;
+    final RenderBox? padBox = _scratchPadKey.currentContext?.findRenderObject() as RenderBox?;
+
+    if (tableBox == null || padBox == null || !tableBox.hasSize || !padBox.hasSize) {
+      return;
+    }
+
+    final double tableBottom = tableBox.localToGlobal(Offset(0, tableBox.size.height)).dy;
+    final double padTop = padBox.localToGlobal(Offset.zero).dy;
+
+    // テーブルの下端が、スクラッチパッドの上端から 10 の位置を越えたら隠す
+    final bool hide = tableBottom > padTop - 10;
+
+    if (mounted && hide != _hideScratchPad) {
+      setState(() => _hideScratchPad = hide);
+    }
+  }
+
+  ///
+  @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkScratchPadOverlap());
+
     return AlertDialog(
       titlePadding: EdgeInsets.zero,
       contentPadding: EdgeInsets.zero,
@@ -65,22 +104,80 @@ class _MoneyListAlertState extends ConsumerState<MoneyListAlert> with Controller
         height: double.infinity,
         child: DefaultTextStyle(
           style: const TextStyle(fontFamily: 'KiwiMaru', fontSize: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Stack(
             children: <Widget>[
-              const SizedBox(height: 20),
-              Container(width: context.screenSize.width),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[const Text('月間金額推移'), Text(widget.date.yyyymm)],
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const SizedBox(height: 20),
+                  Container(width: context.screenSize.width),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[const Text('月間金額推移'), Text(widget.date.yyyymm)],
+                  ),
+                  Divider(color: Colors.white.withOpacity(0.4), thickness: 5),
+                  if (widget.moneyList!.isNotEmpty) ...<Widget>[
+                    SizedBox(height: context.screenSize.height * 0.7, child: _dispDateMoneyList())
+                  ],
+                  if (widget.moneyList!.isEmpty) ...<Widget>[
+                    const Text('no data', style: TextStyle(color: Colors.yellowAccent, fontSize: 12)),
+                  ],
+                ],
               ),
-              Divider(color: Colors.white.withOpacity(0.4), thickness: 5),
-              if (widget.moneyList!.isNotEmpty) ...<Widget>[
-                SizedBox(height: context.screenSize.height * 0.7, child: _dispDateMoneyList())
-              ],
-              if (widget.moneyList!.isEmpty) ...<Widget>[
-                const Text('no data', style: TextStyle(color: Colors.yellowAccent, fontSize: 12)),
-              ],
+
+              /// テーブルを左右に動かすスクラッチパッド（ダイアログの下）
+              if (widget.moneyList!.isNotEmpty)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 20,
+                  child: IgnorePointer(
+                    ignoring: _hideScratchPad,
+                    child: AnimatedOpacity(
+                      opacity: _hideScratchPad ? 0 : 1,
+                      duration: const Duration(milliseconds: 200),
+                      child: GestureDetector(
+                        key: _scratchPadKey,
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (DragUpdateDetails details) {
+                          if (!_horizontalScrollController.hasClients) {
+                            return;
+                          }
+
+                          // テーブルを直接こするのと同じ向き（指を左に動かすと、右側の列が出てくる）
+                          final ScrollPosition position = _horizontalScrollController.position;
+                          final double newOffset = (position.pixels - details.delta.dx)
+                              .clamp(position.minScrollExtent, position.maxScrollExtent);
+
+                          _horizontalScrollController.jumpTo(newOffset);
+                        },
+                        // 指を離したときの勢いで、テーブルを少し流す（テーブルを直接こすったときと同じ動き）
+                        onHorizontalDragEnd: (DragEndDetails details) {
+                          if (!_horizontalScrollController.hasClients) {
+                            return;
+                          }
+
+                          final ScrollPosition position = _horizontalScrollController.position;
+
+                          if (position is ScrollPositionWithSingleContext) {
+                            // 指の速さは「右向きがプラス」、スクロールは「右側の列が出る向きがプラス」なので、向きを反転する
+                            position.goBallistic(-(details.primaryVelocity ?? 0));
+                          }
+                        },
+                        child: Container(
+                          height: 80,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white.withOpacity(0.2)),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(Icons.swap_horiz, color: Colors.white.withOpacity(0.4), size: 32),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -170,12 +267,14 @@ class _MoneyListAlertState extends ConsumerState<MoneyListAlert> with Controller
 
     return SingleChildScrollView(
       child: Stack(
+        key: _tableKey,
         children: <Widget>[
           DefaultTextStyle(
             style: const TextStyle(fontSize: 10),
             child: Column(children: <Widget>[const SizedBox(height: 36), Column(children: list2)]),
           ),
           SingleChildScrollView(
+            controller: _horizontalScrollController,
             scrollDirection: Axis.horizontal,
             child: DefaultTextStyle(
               style: const TextStyle(fontSize: 10),
